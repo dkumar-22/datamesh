@@ -1,6 +1,7 @@
 package io.datamesh.api;
 
 import io.datamesh.connector.KafkaConnectException;
+import io.datamesh.query.QueryException;
 import java.util.NoSuchElementException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -38,5 +39,11 @@ public class ApiExceptionHandler {
     ProblemDetail connect(KafkaConnectException e) {
         HttpStatus status = (e.status() == 404 || e.status() == 409) ? HttpStatus.valueOf(e.status()) : HttpStatus.BAD_GATEWAY;
         return ProblemDetail.forStatusAndDetail(status, "Kafka Connect: " + e.getMessage());
+    }
+
+    /** A query failed; the exception carries the status derived from the database's SQLSTATE. */
+    @ExceptionHandler(QueryException.class)
+    ProblemDetail query(QueryException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.valueOf(e.status()), e.getMessage());
     }
 }

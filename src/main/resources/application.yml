@@ -72,6 +72,15 @@ datamesh:
     replay-on-start: false
   sink:
     checkpoint-flush-ms: 5000
+  query:
+    # Logs in as the read-only role created by infra/sink/init/01-reader-role.sh
+    url: ${QUERY_DB_URL:jdbc:postgresql://localhost:5434/datamesh}
+    username: datamesh_reader
+    password: ${READER_DB_PASSWORD:}
+    default-max-rows: 1000
+    hard-max-rows: 10000
+    timeout-seconds: 15
+    max-sql-length: 10000
   watchdog:
     enabled: true
     interval-ms: 30000
