@@ -27,6 +27,13 @@ class DatasetSqlTest {
     }
 
     @Test
+    void viewIsDroppedAndCreatedNotReplacedBecauseReplaceCannotChangeColumnTypes() {
+        assertTrue(DatasetSql.dropView("d").startsWith("DROP VIEW IF EXISTS "));
+        assertTrue(DatasetSql.createView("d", List.of(new ColumnDef("id", SqlType.BIGINT, false)))
+                .startsWith("CREATE VIEW "));
+    }
+
+    @Test
     void invalidDatasetIdIsRejectedBeforeAnySqlIsBuilt() {
         assertThrows(IllegalArgumentException.class, () -> DatasetSql.rawTable("x\"; drop table y; --"));
     }

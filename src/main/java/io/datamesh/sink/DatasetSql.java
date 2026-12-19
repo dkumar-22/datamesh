@@ -60,12 +60,21 @@ public final class DatasetSql {
                 + rawTable(datasetId) + " WHERE row_key = ?";
     }
 
+    /**
+     * Run before {@link #createView} in the same transaction. CREATE OR REPLACE VIEW cannot change a
+     * column's type (widening INTEGER to BIGINT fails), so the view is dropped and recreated instead.
+     * PostgreSQL DDL is transactional: readers block briefly, then see the new view, never a missing one.
+     */
+    public static String dropView(String datasetId) {
+        return "DROP VIEW IF EXISTS " + view(datasetId);
+    }
+
     /** Typed view over live rows. Recreated whenever the schema version changes. */
     public static String createView(String datasetId, List<ColumnDef> columns) {
         String select = columns.stream()
                 .map(c -> c.type().extract(c.name()) + " AS " + Identifiers.quote(c.name()))
                 .collect(Collectors.joining(", "));
-        return "CREATE OR REPLACE VIEW " + view(datasetId) + " AS SELECT " + select
+        return "CREATE VIEW " + view(datasetId) + " AS SELECT " + select
                 + " FROM " + rawTable(datasetId) + " WHERE NOT deleted";
     }
 }
