@@ -1,0 +1,10 @@
+.env
+target/
+*.iml
+.idea/
+.vscode/
+*.log
+
+# Personal interview preparation notes: kept local, not part of the public repo.
+# (Force-add with `git add -f private/interview-prep.md` if you do want it published.)
+private/
