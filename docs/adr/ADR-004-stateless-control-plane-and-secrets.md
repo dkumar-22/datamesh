@@ -34,5 +34,5 @@ a stability window before the budget resets. Past the cap it raises a metric and
   secrets manager provider (for example Vault or Kubernetes secrets), with rotation.
 - The manager has no authentication yet. Production needs authn/authz on `/api/**`, especially
   `/api/admin/replay`.
-- Without our own store there is nowhere to attach richer metadata (owner, SLA, tags). Milestone 2's
-  metadata catalog addresses that, referencing connectors by name rather than duplicating their state.
+- Without our own store there is nowhere to attach richer metadata (owner, SLA, tags). The
+  metadata catalog (ADR-006) addresses that, referencing connectors by name rather than duplicating their state.

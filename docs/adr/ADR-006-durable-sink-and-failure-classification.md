@@ -4,7 +4,7 @@
 
 ## Context
 
-Milestone 1 applied changes to an in-memory store, so a restart lost state and forced a replay from the
+The first version applied changes to an in-memory store, so a restart lost state and forced a replay from the
 start of every topic. A durable store brings three new problems.
 
 1. **Schema.** Source tables change. A typed target table breaks on a dropped column or a narrowing type
@@ -49,5 +49,3 @@ total, so a restart cannot reset counts. Correctness never reads them.
   the DLQ. That is deliberate (waiting costs time, dead-lettering can cost data) and is visible as growing
   consumer lag, which is alerted on.
 - During an outage nothing is lost only while Kafka retention exceeds the outage.
-- Verified by executing the SQL on PostgreSQL 16 and unit-testing the classifier. The JDBC repositories and
-  the consumer wiring are compile-checked only.

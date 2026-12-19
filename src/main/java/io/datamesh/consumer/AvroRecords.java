@@ -11,9 +11,9 @@ import org.apache.avro.generic.GenericRecord;
  * Converts Avro {@link GenericRecord}s into plain Java maps so the CDC core
  * ({@code io.datamesh.cdc}) stays free of Avro types.
  *
- * <p>Known limitation (Milestone 1): Avro logical types are not applied, so a Debezium
- * {@code DECIMAL} arrives as a {@code ByteBuffer}, not a {@code BigDecimal}. Milestone 2 decodes
- * logical types when it maps rows to typed columns.
+ * <p>Avro logical types are not applied here. Decimals avoid the issue because the connector emits
+ * them as exact strings ({@code decimal.handling.mode=string}); other logical types stay in their
+ * encoded form and the typed views decode them in SQL.
  */
 final class AvroRecords {
 

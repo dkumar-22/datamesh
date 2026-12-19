@@ -7,7 +7,7 @@ import java.util.Optional;
  *
  * <p>The only write primitive is a <b>conditional write</b>: "store this unless something newer is
  * already there". That single atomic operation is what turns at-least-once delivery into
- * effectively-once results. A JDBC implementation (Milestone 2) is one statement:
+ * effectively-once results. The PostgreSQL implementation is one statement:
  *
  * <pre>
  * INSERT ... ON CONFLICT (row_id) DO UPDATE SET ...

@@ -34,8 +34,8 @@ log or event-sourcing consumer, which must stop and alert instead.
 
 ## Consequences
 
-- Full rebuild from the start of the topic is always possible, which is what lets the Milestone 1 volatile
-  store recover and lets new consumers bootstrap.
+- Full rebuild from the start of the topic is always possible, which is what lets a lost sink be rebuilt and lets new
+  consumers bootstrap.
 - Intermediate history is gone (no "what did this row look like on Tuesday"). If that is needed, add a
   second, time-retained topic or sink to a data lake.
 - A consumer that is offline longer than `delete.retention.ms` (24 h by default) can miss a *delete*, because

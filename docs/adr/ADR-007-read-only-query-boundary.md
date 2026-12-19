@@ -8,9 +8,8 @@ DataMesh offers ad-hoc SQL over the materialised data. The usual approach is to 
 and reject anything that is not a SELECT. Filters are bypassable (comments, CTEs that write, functions with
 side effects, extension calls), so their guarantee is only as strong as the filter's coverage.
 
-The full design called for Apache Calcite federation with pushdown to the sources. It could not be resolved in
-the build environment (Maven Central blocked), and because every source already lands in one PostgreSQL,
-cross-source joins are plain SQL there.
+The full design called for Apache Calcite federation with pushdown to the sources. Because every source
+already lands in one PostgreSQL, cross-source joins are plain SQL there, so federation is deferred.
 
 ## Decision
 

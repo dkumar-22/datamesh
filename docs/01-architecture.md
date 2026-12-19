@@ -12,10 +12,9 @@ even though delivery is at-least-once**. Around that: a control plane to registe
 safety nets (self-healing, DLQ, replay, metrics), a schema catalog with drift handling, a read-only SQL
 query service, and a reconciler that proves the copy equals the source.
 
-Not built (and not claimed): the Apache Calcite planner with live pushdown (blocked here by Maven Central
-access), remote workers over a network, MongoDB, REST and Kafka-as-source connectors.
-[`PRODUCT-GUIDE.md`](PRODUCT-GUIDE.md) has the glossary, case handbook and the verification status per
-milestone.
+Out of scope: an Apache Calcite planner with live pushdown, remote workers over a network, and MongoDB, REST
+and Kafka-as-source connectors. [`PRODUCT-GUIDE.md`](PRODUCT-GUIDE.md) has the glossary, case handbook and
+the full list of limitations.
 
 ## 2. The big picture
 

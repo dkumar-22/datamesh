@@ -5,12 +5,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Reference implementation used by tests and the Milestone 1 demo consumer.
+ * In-memory reference implementation, used by tests.
  *
- * <p><b>Volatile by design.</b> Because its state vanishes on restart, the demo consumer replays the
- * topics from the beginning on startup (see {@code ChangeEventConsumer}). Committing Kafka offsets
- * while keeping state only in memory would silently lose data; Milestone 2 replaces this class with
- * a durable store so offset and state can be reasoned about together.
+ * <p><b>Volatile by design.</b> Its state vanishes on restart, so it must never back a consumer that
+ * commits Kafka offsets: that would silently lose data. The application uses the durable
+ * {@code PostgresStateStore} instead.
  */
 public final class InMemoryStateStore implements StateStore {
 

@@ -21,15 +21,16 @@ queried, must-be-fresh table wants federation.
 Build both and let the planner choose per dataset (and later per query): live federated reads **and**
 CDC-backed materialised datasets, behind one SQL surface.
 
-Milestone 1 builds the CDC half's foundation (capture, transport, idempotent apply). Federation arrives in
-Milestone 3 on Apache Calcite.
+The CDC half (capture, transport, idempotent apply, materialisation) comes first. Live federation on
+Apache Calcite is the second half; until it exists, cross-source queries run as plain SQL over the
+materialised copies (ADR-007).
 
 ## Consequences
 
 - Two hard engineering problems instead of one: *CDC correctness* (snapshot-to-stream, ordering, duplicates,
   schema change) and *federated planning* (pushdown, cost, cross-source joins).
 - The planner needs an explicit **freshness policy**. A join between a live read and a lagging copy can return
-  a combination of states that never existed at one instant. Milestone 3 must define and document this.
+  a combination of states that never existed at one instant. The federation layer must define and document this.
 - More moving parts to run, secure and observe (Kafka, Connect, registry, plus the query engine).
-- Risk of scope creep. Mitigation: the milestones are independently demonstrable, and the distributed
-  executor (Milestone 4) is explicitly a stretch goal behind a correct single-node engine.
+- Risk of scope creep. Mitigation: the two halves are independently demonstrable, and distributed
+  execution is a stretch goal behind a correct single-node engine.

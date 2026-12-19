@@ -24,12 +24,10 @@ proving that the copy equals the source. CDC is trusted to be correct, and nothi
 
 ## Consequences
 
-- Fully unit-tested with injected failures, no network or database needed. The suite was repeated to check
-  for flakiness.
+- Fully unit-testable with injected failures, no network or database needed.
 - Fragments must be idempotent: a timed-out attempt may still run briefly when its retry starts.
 - Comparing live data races with in-flight changes, so a diverged bucket should be re-checked after a delay.
 - Only PostgreSQL upstreams are supported, and only text, integer, numeric and boolean columns are compared, because those have the same text form upstream and in the sink. Timestamps, floats, bytes and JSON are encoded by Debezium differently, so a difference confined to them is not detected. Tombstoned rows are ignored on the sink side.
-- Verified: the SQL ran on PostgreSQL 16 (equal data, injected divergence, composite keys, awkward strings, bucket agreement with Java). The JDBC classes and Spring wiring are tested with fakes or compile-checked only.
-- Not built: a schedule, MySQL upstreams, and a network transport for remote workers.
+- Out of scope for now: a schedule, MySQL upstreams, and a network transport for remote workers.
 - This is deliberately not a general distributed engine. Adding one without a query planner would be
   over-engineering.

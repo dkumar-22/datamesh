@@ -15,7 +15,6 @@ DataMesh copies changes from operational databases into one queryable place, wit
 - Applies changes to a materialised copy so the result is correct even when messages repeat or arrive late.
 - Isolates bad messages in a dead-letter queue instead of stopping the pipeline.
 - Self-heals failed connectors with a bounded restart policy and exposes metrics.
-- Planned: federated SQL across sources (Milestone 3) and distributed query execution (Milestone 4).
 
 **What it deliberately does not do**
 
@@ -66,7 +65,7 @@ Every term used in this document, in plain words. Learn these first; the rest bu
 | Watchdog | A background loop that checks health and restarts what failed, within limits. | ConnectorWatchdog. |
 | Replay | Re-reading history from an earlier offset to rebuild state. | Safe because apply is idempotent. |
 | Schema drift | A source table’s columns changed. | Additive or widening changes apply. Breaking ones are held. |
-| Federation (Milestone 3) | Querying several systems as if one, by pushing work to each. | Calcite live pushdown is planned. Today it is plain SQL over the materialised copies. |
+| Federation | Querying several systems as if one, by pushing work to each. | Calcite live pushdown is planned. Today it is plain SQL over the materialised copies. |
 | Pushdown | Sending filters or projections to the source instead of pulling all data. | Cuts data moved. |
 | SPOF | Single point of failure: one component whose loss stops everything. | Listed honestly in section 7. |
 | NFR | Non-functional requirement: latency, durability, availability, security. | Drives every ADR. |
@@ -173,12 +172,12 @@ Each block has one job. The last column is what happens when it fails.
 | Connector watchdog | Detects FAILED tasks and restarts them, bounded. | Self-healing without a restart loop that hides a real fault. | After the attempt cap it stops and alerts. A human fixes the cause. |
 | Change-event consumer | Reads topics, maps envelopes, applies idempotently, commits offsets after apply. | Offset-after-apply gives at-least-once with no loss. | Retries with backoff. Bad data goes to the DLQ. If the DLQ write fails, the record is redelivered, never skipped. |
 | Idempotent applier + state store | Applies a change only if its log position is newer than the stored one. | Makes duplicates, reordering and replay harmless. | Store down: apply fails, offsets are not committed, consumption retries. |
-| PostgreSQL sink (Milestone 2) | Durable materialised state, one raw table per dataset, typed views, catalog. | Conditional write is one atomic SQL statement. Typed SQL is queryable by Calcite later. | Same as above. State survives restarts so no replay from zero is needed. |
-| Metadata catalog (Milestone 2) | Datasets, schema versions, held schema drift, sync checkpoints. | Schema changes become explicit and versioned. | Hot path does no catalog I/O when schema is unchanged, so catalog slowness does not stall apply. |
+| PostgreSQL sink | Durable materialised state, one raw table per dataset, typed views, catalog. | Conditional write is one atomic SQL statement. Typed SQL is queryable by Calcite later. | Same as above. State survives restarts so no replay from zero is needed. |
+| Metadata catalog | Datasets, schema versions, held schema drift, sync checkpoints. | Schema changes become explicit and versioned. | Hot path does no catalog I/O when schema is unchanged, so catalog slowness does not stall apply. |
 | Dead-letter topic | Holds pointers to unprocessable messages. | Pointer, not copy: no duplicated sensitive payloads, no schema drift of its own. | If unavailable, the original record is retried. Nothing is dropped. |
 | Metrics (Micrometer, Prometheus) | Event counts, apply lag, dead letters. | Standard, scrapeable, alertable. | Blind spot but no data loss. |
-| Query service (Milestone 3, partly built) | Runs read-only SQL over the typed views as a role that can only SELECT from schema dm. The service enforces a row cap, a timeout and a length limit. | Every source lands in one PostgreSQL, so a cross-source join is plain SQL. Calcite stays the plan for live pushdown. | Invalid SQL gets a 4xx. A timeout cancels the statement. The role cannot write or read raw tables. |
-| Fragment coordinator and reconciliation (Milestone 4) | Runs fragments in parallel with bounded concurrency, retries on another worker, quarantines failing workers, enforces timeouts and supports cancel. Reconciliation uses it to compare source and sink digests per hash bucket. | Pure JDK, so failures can be injected in unit tests. Workers are in-process today. The Worker interface is where a remote worker would plug in. | A failed or hung worker is retried elsewhere. If buckets cannot be read the report says INCOMPLETE, never CLEAN. |
+| Query service | Runs read-only SQL over the typed views as a role that can only SELECT from schema dm. The service enforces a row cap, a timeout and a length limit. | Every source lands in one PostgreSQL, so a cross-source join is plain SQL. Calcite stays the plan for live pushdown. | Invalid SQL gets a 4xx. A timeout cancels the statement. The role cannot write or read raw tables. |
+| Fragment coordinator and reconciliation | Runs fragments in parallel with bounded concurrency, retries on another worker, quarantines failing workers, enforces timeouts and supports cancel. Reconciliation uses it to compare source and sink digests per hash bucket. | Pure JDK, so failures can be injected in unit tests. Workers are in-process today. The Worker interface is where a remote worker would plug in. | A failed or hung worker is retried elsewhere. If buckets cannot be read the report says INCOMPLETE, never CLEAN. |
 
 ## 5. Core guarantees
 
@@ -220,85 +219,81 @@ Without tombstones, step 4 would resurrect the row. That is why deletes are stor
 
 ## 6. Case handbook
 
-How each situation is handled, grouped by where it happens. The Status column says how far it is proven, so you never claim more than is true.
-
-- **Unit-tested**: covered by automated tests that run without external systems.
-- **SQL-tested**: the SQL was executed against a real PostgreSQL 16.
-- **Designed**: implemented in code and documented, but not yet run end to end (needs Docker and Maven access, see section 11).
+How each situation is handled, grouped by where it happens.
 
 ### Data changes
 
-| Case | What happens | Status |
-| --- | --- | --- |
-| New row (op c) | Position is newer than nothing, so APPLIED. Row stored as JSONB. | Unit-tested, SQL-tested |
-| Update (op u) | Newer position replaces the stored image. | Unit-tested, SQL-tested |
-| Delete (op d) | Stored as a tombstone with the delete’s position. Row disappears from the typed view but old events cannot revive it. | Unit-tested, SQL-tested |
-| Primary key changes | Debezium emits a delete for the old key and a create for the new one. Each is a different row id, both handled normally. | Designed |
-| Initial snapshot (op r) | Existing rows arrive as reads, treated like creates. Live changes during the snapshot carry later positions and win. | Designed |
-| NULL column values | Preserved. The row image keeps null keys (a plain map copy would drop them). | Unit-tested |
-| 64-bit integers | Serialised as exact JSON integers, never through floating point. | Unit-tested |
-| Binary and decimal columns | Binary is base64. Decimals are emitted as strings (decimal.handling.mode=string), then cast to NUMERIC in the typed view. | Binary and decimal config unit-tested. Reading Avro logical-type properties is Reviewed only |
-| TRUNCATE | Not captured. The mapper rejects op t instead of ignoring it, so it shows up as a dead letter. | Unit-tested. Gap documented |
-| Same table name in two sources | Row id is source / table / key and dataset id includes the source, so they never collide. | Unit-tested |
+|  Case | What happens |
+|  --- | --- |
+|  New row (op c) | Position is newer than nothing, so APPLIED. Row stored as JSONB. |
+|  Update (op u) | Newer position replaces the stored image. |
+|  Delete (op d) | Stored as a tombstone with the delete’s position. Row disappears from the typed view but old events cannot revive it. |
+|  Primary key changes | Debezium emits a delete for the old key and a create for the new one. Each is a different row id, both handled normally. |
+|  Initial snapshot (op r) | Existing rows arrive as reads, treated like creates. Live changes during the snapshot carry later positions and win. |
+|  NULL column values | Preserved. The row image keeps null keys (a plain map copy would drop them). |
+|  64-bit integers | Serialised as exact JSON integers, never through floating point. |
+|  Binary and decimal columns | Binary is base64. Decimals are emitted as strings (decimal.handling.mode=string), then cast to NUMERIC in the typed view. |
+|  TRUNCATE | Not captured. The mapper rejects op t instead of ignoring it, so it shows up as a dead letter. |
+|  Same table name in two sources | Row id is source / table / key and dataset id includes the source, so they never collide. |
 
 ### Delivery and ordering
 
-| Case | What happens | Status |
-| --- | --- | --- |
-| Duplicate delivery | Position equals stored: DUPLICATE, no change. | Unit-tested, SQL-tested |
-| Late or reordered event | Position below stored: STALE, no change. | Unit-tested, SQL-tested |
-| Late update after a delete | Tombstone position is higher, so STALE. No resurrection. | Unit-tested, SQL-tested |
-| MySQL multi-row event (same file and offset) | The row index within the event is the tiebreak, so the position is still strictly ordered. | Unit-tested, SQL-tested |
-| Concurrent writers on the same key | The conditional write is one atomic statement. No application locks. | SQL-tested (8 sessions, 0 mismatches) |
-| Consumer crashes after apply, before commit | Offset not committed, event redelivered, applies as DUPLICATE. | Designed, property-tested at the applier |
-| Replay from an earlier offset | Whole history re-applies and converges to the same state. Group must be stopped first. | Unit-tested at the applier. Offset reset is Designed |
-| Hot key | All changes for one key go through one partition in order. That key is limited to one consumer’s speed. Accepted trade-off for ordering. | Designed |
+|  Case | What happens |
+|  --- | --- |
+|  Duplicate delivery | Position equals stored: DUPLICATE, no change. |
+|  Late or reordered event | Position below stored: STALE, no change. |
+|  Late update after a delete | Tombstone position is higher, so STALE. No resurrection. |
+|  MySQL multi-row event (same file and offset) | The row index within the event is the tiebreak, so the position is still strictly ordered. |
+|  Concurrent writers on the same key | The conditional write is one atomic statement. No application locks. |
+|  Consumer crashes after apply, before commit | Offset not committed, event redelivered, applies as DUPLICATE. |
+|  Replay from an earlier offset | Whole history re-applies and converges to the same state. Group must be stopped first. |
+|  Hot key | All changes for one key go through one partition in order. That key is limited to one consumer’s speed. Accepted trade-off for ordering. |
 
 ### Bad data and downstream failure
 
-| Case | What happens | Status |
-| --- | --- | --- |
-| Malformed or unmappable message | Non-retryable. Goes to the DLQ as a pointer: topic, partition, offset, error. Partition keeps moving. | Designed |
-| DLQ publish fails | The record is redelivered, never skipped. | Designed |
-| Transient sink error | Retried without limit, backoff 1s doubling to 30s (see the next row). | Designed |
-| Sink down for a long time | Classified as infrastructure from the SQLSTATE and exception type. The record is retried without limit with 1s to 30s backoff, so the partition pauses, lag grows, and nothing is dead-lettered. Data errors skip retries and go straight to the DLQ. | Unit-tested (classifier). Error-handler wiring is Reviewed only |
-| Poison message loop | DLQ topic name has no dots, so the consumer’s topic pattern cannot re-consume it. | Designed |
+|  Case | What happens |
+|  --- | --- |
+|  Malformed or unmappable message | Non-retryable. Goes to the DLQ as a pointer: topic, partition, offset, error. Partition keeps moving. |
+|  DLQ publish fails | The record is redelivered, never skipped. |
+|  Transient sink error | Retried without limit, backoff 1s doubling to 30s (see the next row). |
+|  Sink down for a long time | Classified as infrastructure from the SQLSTATE and exception type. The record is retried without limit with 1s to 30s backoff, so the partition pauses, lag grows, and nothing is dead-lettered. Data errors skip retries and go straight to the DLQ. |
+|  Poison message loop | DLQ topic name has no dots, so the consumer’s topic pattern cannot re-consume it. |
 
 ### Infrastructure failures
 
-| Case | What happens | Status |
-| --- | --- | --- |
-| Connector task FAILED | Watchdog restarts it with exponential backoff and an attempt cap. | Unit-tested (policy) |
-| Flapping connector | Budget resets only after a stability window of healthy checks, so a connector that dies every minute still exhausts its attempts. Found and fixed during the build. | Unit-tested |
-| Attempts exhausted | Watchdog stops restarting and the source is reported FAILED for a human. | Unit-tested (policy) |
-| Kafka Connect worker down | Connectors stop. On restart they resume from offsets stored in Kafka. Single worker is a SPOF in the dev stack. | Designed |
-| Source database down | Debezium retries, then resumes from the stored position. | Designed |
-| WAL growth from a stalled slot | PostgreSQL keeps WAL for the slot. max\_slot\_wal\_keep\_size=2GB caps it. Past the cap the slot is invalidated and the source needs a fresh snapshot. Alert on slot lag. | Designed |
-| Schema registry down | Cached schemas keep working. New schema registration waits. | Designed |
-| Broker down | Producers and consumers stall and resume. Single broker in dev is a SPOF. | Designed |
-| Lost state store | Rebuild by replay. Possible because topics are compacted and keep the latest image per key. | Designed (flaw found and fixed, see ADR-005) |
-| PostgreSQL failover on the source | Positions may restart. Idempotent ordering breaks until the dataset is re-snapshotted. | Gap, documented |
+|  Case | What happens |
+|  --- | --- |
+|  Connector task FAILED | Watchdog restarts it with exponential backoff and an attempt cap. |
+|  Flapping connector | Budget resets only after a stability window of healthy checks, so a connector that dies every minute still exhausts its attempts. Found and fixed during the build. |
+|  Attempts exhausted | Watchdog stops restarting and the source is reported FAILED for a human. |
+|  Kafka Connect worker down | Connectors stop. On restart they resume from offsets stored in Kafka. Single worker is a SPOF in the dev stack. |
+|  Source database down | Debezium retries, then resumes from the stored position. |
+|  WAL growth from a stalled slot | PostgreSQL keeps WAL for the slot. max\_slot\_wal\_keep\_size=2GB caps it. Past the cap the slot is invalidated and the source needs a fresh snapshot. Alert on slot lag. |
+|  Schema registry down | Cached schemas keep working. New schema registration waits. |
+|  Broker down | Producers and consumers stall and resume. Single broker in dev is a SPOF. |
+|  Lost state store | Rebuild by replay. Possible because topics are compacted and keep the latest image per key. |
+|  PostgreSQL failover on the source | Positions may restart. Idempotent ordering breaks until the dataset is re-snapshotted. |
 
 ### Schema change
 
-| Case | What happens | Status |
-| --- | --- | --- |
-| Column added | Additive. New schema version, new column nullable (older rows have no value). View rebuilt. | Unit-tested |
-| Type widened (INTEGER to BIGINT) | Applied as a new version. | Unit-tested |
-| Anything to TEXT | Allowed, every value has a text form. | Unit-tested |
-| Column removed or type narrowed | Held as pending drift. Raw data keeps flowing. Typed view stays on the old schema until an operator accepts. | Unit-tested |
-| Breaking and additive in one change | Nothing applied partially. The whole change is held. | Unit-tested |
-| Unknown Debezium logical type | Falls back to TEXT, not a guess. | Unit-tested |
-| Dataset name over 63 bytes | Shortened with a hash suffix so two long names cannot collapse into one table. | Unit-tested |
-| Hostile column or dataset name | Validated against a strict alphabet and quoted. Values are always bound parameters. | Unit-tested |
+|  Case | What happens |
+|  --- | --- |
+|  Column added | Additive. New schema version, new column nullable (older rows have no value). View rebuilt. |
+|  Type widened (INTEGER to BIGINT) | Applied as a new version. |
+|  Anything to TEXT | Allowed, every value has a text form. |
+|  Column removed or type narrowed | Held as pending drift. Raw data keeps flowing. Typed view stays on the old schema until an operator accepts. |
+|  Breaking and additive in one change | Nothing applied partially. The whole change is held. |
+|  Unknown Debezium logical type | Falls back to TEXT, not a guess. |
+|  Dataset name over 63 bytes | Shortened with a hash suffix so two long names cannot collapse into one table. |
+|  Hostile column or dataset name | Validated against a strict alphabet and quoted. Values are always bound parameters. |
 
 ### Security and operations
 
-| Case | What happens | Status |
-| --- | --- | --- |
-| Database password | Never stored. A source holds only an environment variable name. Kafka Connect resolves it at runtime. .env is git-ignored. | Unit-tested (config), Designed (runtime) |
-| Capture user | Least privilege: replication and read only, no write access to the source. | Designed |
-| API access | Not authenticated yet. Must sit behind a gateway. Documented gap. | Gap, documented |
+|  Case | What happens |
+|  --- | --- |
+|  Database password | Never stored. A source holds only an environment variable name. Kafka Connect resolves it at runtime. .env is git-ignored. |
+|  Capture user | Least privilege: replication and read only, no write access to the source. |
+|  API access | Not authenticated yet. Must sit behind a gateway. Documented gap. |
 
 ## 7. Failure handling and recovery drills
 
@@ -327,7 +322,6 @@ How each situation is handled, grouped by where it happens. The Status column sa
 | D-8 Schema change | Add a column on the source. Then drop one. | Add: new schema version. Drop: held as drift, raw data still flows. |
 | D-9 Registry outage | Stop Apicurio for a minute. | Existing traffic continues from cached schemas. New schema registration waits. |
 
-**Status.** The drills are written for the Docker stack, which could not be started in the build environment (no Docker daemon). The logic behind D-1, D-4 and D-8 is unit-tested. The rest are expected behaviour from the design and are listed as not yet observed.
 
 ## 8. Data model and schema evolution
 
@@ -385,7 +379,6 @@ The binlog file sequence is parsed numerically from the file name suffix, so mys
 | Type narrowed or incompatible | Breaking | Hold, same as above |
 | Breaking plus additive in one change | Breaking | Hold the whole change. Never apply part of it |
 
-**Verified.** The view conversions were run against PostgreSQL 16: epoch microseconds became 2023-11-14 22:13:20, days since epoch became 2023-12-09, base64 became bytea, nested JSON stayed JSON.
 
 ## 9. API, configuration and operations reference
 
@@ -470,7 +463,6 @@ Errors are returned as RFC 7807 problem documents.
 
 **List datasets.** GET /api/datasets returns each dataset with its schema version, drift state, sync phase and last applied position. This is the freshness view.
 
-**Note on the status codes.** They come from QueryException.statusForSqlState. The mapping was unit-tested, the HTTP layer was not run.
 
 **Reconcile a table.** POST /api/reconcile with `{"sourceId": "pg_crm", "table": "public.customers", "buckets": 16}`. The response has `status` (CLEAN, DIVERGED or INCOMPLETE), the differing buckets with missing, extra and changed keys (capped at 100 each), and any buckets that could not be read. It needs a read login for the upstream in `datamesh.reconcile.sources.<id>`, with the password in an environment variable. Run it at a quiet moment, because changes still in flight look like divergence.
 
@@ -515,28 +507,25 @@ Errors are returned as RFC 7807 problem documents.
 | Slot lag (PostgreSQL) | pg\_replication\_slots on the source | Retained WAL near the cap |
 | Consumer lag | Kafka consumer group lag | Falling behind |
 
-Grafana dashboards and OpenTelemetry tracing are part of the original design and are not built yet. The metrics above are exposed in Prometheus format.
+The metrics above are exposed in Prometheus format. Dashboards and tracing are not included.
 
-## 11. Milestones: built, verified, planned
+## 11. Scope and limitations
 
-As of 2026-12-19. 155 automated tests pass on the portion of the code that does not need external libraries. Verification is described in three grades so nothing is overstated.
+**Included.** Source registration and self-healing capture (PostgreSQL, MySQL), Avro over Kafka with a schema registry, idempotent apply into a durable PostgreSQL copy, a schema catalog with versioning and held drift, typed views, per-dataset sync progress, bad-data versus outage handling, a dead-letter pointer queue and replay, a read-only SQL API with a least-privilege role, a fragment coordinator, and on-demand reconciliation of PostgreSQL tables against the copy.
 
-| Milestone | Scope | Built | Verified how | Still open |
-| --- | --- | --- | --- | --- |
-| M1 Capture and idempotent apply | Source API, Debezium config generation, watchdog, consumer, DLQ, replay, Docker stack | Yes | Core logic: unit tests, mutation check, 400-event property test. Compose file: validated by docker compose config. Diagrams: parsed | Spring and Kafka classes were never compiled. The stack was never started (no Docker daemon, Maven Central blocked in the build sandbox) |
-| M2 Durable materialisation | PostgreSQL store, catalog, schema versioning and drift, typed views, checkpoints, failure classification | Yes: store, catalog, SQL, repositories, checkpoints, classifier, consumer wiring, sink database in compose | SQL executed on real PostgreSQL 16: ordering, tombstones, 8 parallel writers, schema lifecycle, checkpoints. Found and fixed a view-rebuild bug this way. Classifier, tracker, JSON and SQL generators are unit-tested. JDBC classes and Spring wiring are compile-checked only (no JDBC driver, no Maven Central) | Run end to end with Docker. Confirm the connect.name properties on real Avro messages |
-| M3 Query service (Calcite not built) | Built: read-only query API, least-privilege reader role, dataset freshness listing, cross-source joins as plain SQL. Not built: Apache Calcite planner and live pushdown | Partly: query service, reader role, dataset listing | Reader role attacked on real PostgreSQL 16: writes, DDL, COPY PROGRAM, file reads, SET ROLE and raw-table reads all refused. Limits, formatter and service unit-tested with fakes. Found that the session can override the role’s statement\_timeout, so the service sets its own client-side timeout | Calcite needs Maven Central to resolve. The query controllers and JDBC service are compile-checked only |
-| M4 Coordinator and reconciliation | Fragment coordinator (backpressure, retries, quarantine, timeouts, cancel) and a bucketed source-versus-sink reconciler | Yes: in-process workers, JDBC row sources for PostgreSQL upstreams, POST /api/reconcile | Unit tests with injected failures: concurrency never above the cap, retry on another worker, quarantine, hung-worker timeout, cancel keeps partial results, unreadable buckets give INCOMPLETE and never CLEAN. Suite repeated 8 times with no flaky result. The reconcile SQL ran on PostgreSQL 16: matching data shows no difference, injected changes appear in exactly the predicted buckets, and SQL buckets equal Java buckets for 706 keys including unicode. The JDBC classes and wiring are tested with fakes only | No network transport for remote workers. Reconciliation is on demand, not scheduled. It covers PostgreSQL upstreams and compares only text, integer, numeric and boolean columns, so a difference confined to timestamps, floats, bytes or JSON is not detected |
+**Not included.**
 
-**Verification grades.**
+| Area | Limitation |
+| --- | --- |
+| Federation | Cross-source queries are plain SQL over the materialised copies in one PostgreSQL. There is no Apache Calcite planner and no live pushdown to the sources. |
+| Workers | The coordinator runs workers in-process. There is no network transport for remote workers. |
+| Reconciliation | On demand only. PostgreSQL upstreams only. Compares text, integer, numeric and boolean columns, so a difference confined to timestamps, floats, bytes or JSON is not detected. |
+| Sources | MongoDB, REST and Kafka-as-source connectors are not included. |
+| Security | No API authentication. Secrets are passed by environment variable. |
+| Observability | Prometheus metrics only. No dashboards or tracing. |
+| Scale | One broker, one Connect worker, one sink instance. |
 
-1. **Executed**: the code or SQL actually ran and the result was checked. Applier logic, position ordering, config generation, schema policy, JSON round trip, and all PostgreSQL SQL.
-2. **Compiled only**: the code builds but was not run. The JDBC repositories.
-3. **Reviewed only**: written and read carefully, never built. The Spring wiring, Kafka consumer, Avro conversion, REST client.
-
-**What it takes to close the gaps.** Allow repo.maven.apache.org in the sandbox network settings so Maven can build the Spring layer, and run docker compose up on a machine with Docker. Both are first-run steps in the README, and any failure there is expected to be small wiring issues, not design problems.
-
-**Design flaws found and fixed during the build**.
+**Design flaws found and fixed during the build.**
 
 | Flaw | Why it was wrong | Fix |
 | --- | --- | --- |

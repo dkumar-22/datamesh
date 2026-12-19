@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Helper for the Milestone 1 demo. Usage: scripts/demo.sh <command>
+# Helper for the local demo. Usage: scripts/demo.sh <command>
 #
 #   up         start Postgres, MySQL, Kafka, schema registry, Kafka Connect
 #   register   register both sources through the DataMesh API (app must be running on :8080)

@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Operator endpoint. Production note: this must sit behind authentication and authorisation (it can
- * make a consumer group reprocess days of data); the Milestone 1 demo has no security layer.
+ * make a consumer group reprocess days of data); the API has no security layer yet.
  */
 @RestController
 @RequestMapping("/api/admin/replay")

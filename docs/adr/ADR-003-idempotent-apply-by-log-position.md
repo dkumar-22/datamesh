@@ -38,8 +38,8 @@ random extra duplicates, in random order.
 
 - Replay and recovery are cheap and safe: rewind offsets and re-read.
 - In a database sink the rule is a single statement:
-  `INSERT ... ON CONFLICT (row_id) DO UPDATE ... WHERE EXCLUDED.position > target.position`. Milestone 2
-  implements it.
+  `INSERT ... ON CONFLICT (row_id) DO UPDATE ... WHERE EXCLUDED.position > target.position`. The
+  PostgreSQL sink implements it.
 - The sink stores one extra value (the position) per row, plus tombstones, which need eventual cleanup.
 - **Limits:** positions are only comparable *within one source's log lineage*. Re-creating a PostgreSQL
   replication slot, restoring a source from backup, or a MySQL failover to a server with a different

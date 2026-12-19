@@ -1,4 +1,4 @@
-# DataMesh Milestone 1 infrastructure.
+# DataMesh local infrastructure.
 #
 # DEV ONLY. Single broker, in-container volumes, plaintext listeners. docs/02-failure-modes.md
 # lists exactly what changes for production (3 brokers, RF=3, TLS/SASL, managed secrets, ...).
