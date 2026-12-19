@@ -48,9 +48,11 @@ services:
       POSTGRES_USER: datamesh
       POSTGRES_PASSWORD: ${SINK_DB_PASSWORD:?copy .env.example to .env}
       POSTGRES_DB: datamesh
+      READER_DB_PASSWORD: ${READER_DB_PASSWORD:?copy .env.example to .env}
     ports:
       - "5434:5432"
     volumes:
+      - ./infra/sink/init:/docker-entrypoint-initdb.d:ro
       - sinkdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U datamesh -d datamesh"]
