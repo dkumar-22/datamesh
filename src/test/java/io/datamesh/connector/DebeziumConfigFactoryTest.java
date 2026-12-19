@@ -74,6 +74,11 @@ class DebeziumConfigFactoryTest {
     }
 
     @Test
+    void decimalsAreEmittedAsExactStrings() {
+        assertEquals("string", factory.build(pg, settings).get("decimal.handling.mode"));
+    }
+
+    @Test
     void deleteTombstonesAndHeartbeatsAreEnabled() {
         Map<String, String> c = factory.build(pg, settings);
         assertEquals("true", c.get("tombstones.on.delete"));

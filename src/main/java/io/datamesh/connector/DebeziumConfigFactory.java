@@ -39,6 +39,11 @@ public final class DebeziumConfigFactory {
         // After a delete Debezium emits a tombstone (null value) so Kafka log compaction can purge the key.
         c.put("tombstones.on.delete", "true");
 
+        // Emit DECIMAL/NUMERIC as exact decimal strings. The default (precise) is an Avro byte array whose
+        // scale lives only in the schema, which would force the sink to decode logical types. A string is
+        // lossless, readable in the raw JSONB layer and cast to NUMERIC by the typed view.
+        c.put("decimal.handling.mode", "string");
+
         // Heartbeats let the connector advance and acknowledge its position even when the captured
         // tables are idle (prevents unbounded WAL growth on PostgreSQL).
         c.put("heartbeat.interval.ms", String.valueOf(HEARTBEAT_MS));
