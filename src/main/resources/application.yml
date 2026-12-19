@@ -1,0 +1,32 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: datamesh
+
+datamesh:
+  connect:
+    url: http://localhost:8083
+    # Addresses as seen from INSIDE the Kafka Connect container.
+    internal-kafka-bootstrap-servers: kafka:9092
+    internal-registry-url: http://apicurio:8080/apis/registry/v2
+    topic-partitions: 3
+    replication-factor: 1
+    auto-create-publication: false
+  watchdog:
+    enabled: true
+    interval-ms: 30000
+    max-restart-attempts: 5
+    base-backoff-seconds: 30
+    max-backoff-seconds: 600
+    stable-after-seconds: 300
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
