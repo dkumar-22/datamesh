@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS dm_meta.schema_version (
     PRIMARY KEY (dataset_id, version)
 );
 
--- At most one held breaking change per dataset; a newer observation replaces the older.
+-- At most one held breaking change per dataset. A newer observation replaces the older one.
 CREATE TABLE IF NOT EXISTS dm_meta.schema_drift (
     dataset_id  text PRIMARY KEY REFERENCES dm_meta.dataset ON DELETE CASCADE,
     version     int         NOT NULL,

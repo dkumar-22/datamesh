@@ -4,6 +4,18 @@ server:
 spring:
   application:
     name: datamesh
+  datasource:
+    url: ${SINK_DB_URL:jdbc:postgresql://localhost:5434/datamesh}
+    username: ${SINK_DB_USER:datamesh}
+    password: ${SINK_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 5000
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+
   kafka:
     # Address as seen from the HOST (the compose file publishes this external listener).
     bootstrap-servers: localhost:29092
@@ -55,8 +67,11 @@ datamesh:
     topic-pattern: '^[a-z][a-z0-9_]{1,30}\.[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$'
     # No dots in the name, so the pattern above can never match (and re-consume) the DLQ itself.
     dlq-topic: datamesh-cdc-dlq
-    # The demo state store is in memory, so rebuild it from the topics on every start.
-    replay-on-start: true
+    # The PostgreSQL sink resumes from committed offsets. Set true once to rebuild the sink from the
+    # topics (for example after restoring an empty database): applying is idempotent, so it is safe.
+    replay-on-start: false
+  sink:
+    checkpoint-flush-ms: 5000
   watchdog:
     enabled: true
     interval-ms: 30000

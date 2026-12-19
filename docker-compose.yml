@@ -4,7 +4,7 @@
 # lists exactly what changes for production (3 brokers, RF=3, TLS/SASL, managed secrets, ...).
 #
 # Ports on your machine:
-#   5432 Postgres | 3306 MySQL | 29092 Kafka (external listener) | 8083 Kafka Connect | 8081 Schema registry
+#   5432 Postgres (CRM source) | 5434 Postgres (DataMesh sink) | 3306 MySQL | 29092 Kafka (external listener) | 8083 Kafka Connect | 8081 Schema registry
 
 name: datamesh
 
@@ -35,6 +35,25 @@ services:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U crm_admin -d crm"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # The DataMesh sink: materialised rows (dm_raw), typed views (dm) and the metadata catalog (dm_meta).
+  # Deliberately a different database from the CRM source so the pipeline is not reading and writing
+  # the same server. DEV ONLY; production needs a replicated, backed-up PostgreSQL.
+  sink:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: datamesh
+      POSTGRES_PASSWORD: ${SINK_DB_PASSWORD:?copy .env.example to .env}
+      POSTGRES_DB: datamesh
+    ports:
+      - "5434:5432"
+    volumes:
+      - sinkdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U datamesh -d datamesh"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -144,5 +163,6 @@ services:
 
 volumes:
   pgdata:
+  sinkdata:
   mysqldata:
   kafkadata:
