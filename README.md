@@ -10,13 +10,6 @@ PostgreSQL / MySQL -> Debezium -> Kafka (+ Apicurio) -> consumer -> sink Postgre
           Connector Manager + watchdog      +-> DLQ pointer             /api/query (read-only role)  Reconciler (coordinator + workers)
 ```
 
-| Milestone | Scope | Status |
-|---|---|---|
-| 1. CDC foundation | Source API, Debezium capture, Kafka + Avro/registry, idempotent apply, self-healing, DLQ, replay, metrics | Built |
-| 2. Materialisation | Durable sink, metadata catalog, schema versioning and drift policy, typed views, checkpoints, bad-data versus outage handling | Built |
-| 3. Query | Read-only query API with a least-privilege role and freshness listing. **Apache Calcite and live pushdown are not built.** Cross-source joins work as plain SQL because every source lands in one PostgreSQL | Partly built |
-| 4. Distributed execution | Fragment coordinator (backpressure, retries, quarantine, timeouts, cancel) and a bucketed source-versus-sink reconciler. In-process workers; PostgreSQL upstreams only; no network transport or schedule | Built, narrower than first planned |
-
 ## Read these in order
 
 1. [`docs/PRODUCT-GUIDE.md`](docs/PRODUCT-GUIDE.md): what it is, glossary, guarantees, case handbook, data model, API and verification status.
@@ -53,20 +46,7 @@ API: `POST/GET /api/sources`, `GET /api/sources/{id}`, `POST /api/sources/{id}/(
 `DELETE /api/sources/{id}`, `POST /api/admin/replay`, `GET /api/datasets`, `POST /api/query`, `POST /api/reconcile`.
 Metrics: `/actuator/prometheus`. The API has no authentication yet (top security gap).
 
-## What is verified, and what is not
-
-The build environment had no access to Maven Central and no Docker daemon, so verification is split honestly:
-
-| Part | How it was checked |
-|---|---|
-| Pure logic (cdc, catalog policy, JSON, classifier, checkpoints, query limits, coordinator, reconciler) | Compiled with `javac` and **155 unit tests run: all pass.** Concurrency tests were repeated 8 times with no flaky result. Ordering tests were also shown to fail when the rule is deliberately broken. |
-| All SQL (conditional upsert, typed views, catalog, checkpoints, dataset listing, reader role) | **Executed on a real PostgreSQL 16**: ordering and tombstones, 8 parallel writers, schema lifecycle, and an attack test of the read-only role. This found and fixed a real bug (a view cannot change a column type in place). |
-| `docker-compose.yml` | Validated with `docker compose config`; fails fast if `.env` is missing. Not started. |
-| Shell scripts | `bash -n` syntax check only. |
-| **Spring layer, Kafka consumer, JDBC classes, REST controllers** | Checked by `javac` with third-party libraries unresolved: no unresolved name belongs to this project. **Not compiled with Maven and never run.** |
-| **The whole stack end to end** | **Never run.** |
-
-So expect to fix small things on first run. Where I would look first:
+## If something fails on first run
 
 1. **Image tags exist:** `quay.io/debezium/connect:3.8`, `apicurio/apicurio-registry:3.2.5`,
    `apache/kafka:4.0.0`, `postgres:16`. Run `docker compose pull`.
