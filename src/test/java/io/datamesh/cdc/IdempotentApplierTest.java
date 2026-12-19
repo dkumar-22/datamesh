@@ -130,4 +130,14 @@ class IdempotentApplierTest {
         applier.apply(e);
         assertTrue(store.get(e.rowId()).orElseThrow().data().containsKey("email"));
     }
+
+    @Test
+    void sameTableInTwoSourcesNeverCollides() {
+        ChangeEvent a = event("1", Op.CREATE, 10, "from-a");
+        ChangeEvent b = new ChangeEvent("other_src", a.table(), a.key(), Op.CREATE, null, a.after(), Position.postgres(5), 0, false);
+        assertFalse(a.rowId().equals(b.rowId()));
+        applier.apply(a);
+        assertEquals(WriteOutcome.APPLIED, applier.apply(b), "an older position in another source is a different row");
+        assertEquals(2, store.size());
+    }
 }
