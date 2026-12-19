@@ -73,6 +73,7 @@ flowchart LR
   CP -- "add delta" --> META
   QS -- "datamesh_reader: SELECT on dm only" --> VIEWS
   REC -. "digest per bucket" .-> RAW
+  REC -. "same digest, read-only login" .-> PG
   CONS -- "poison record pointer" --> DLQ
   API -- "PUT /connectors" --> CONNECT
   WD -- "restart failed tasks" --> CONNECT

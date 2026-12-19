@@ -20,6 +20,7 @@ proving that the copy equals the source. CDC is trusted to be correct, and nothi
   of source and sink per bucket, as fragments. Only buckets that differ are read row by row, to list
   missing, extra and changed keys (capped).
 - A bucket that cannot be read makes the report INCOMPLETE. It is never reported CLEAN.
+- Both sides run one canonical query (`ReconcileSql`): key `a=1,b=2` sorted by name, and content as `jsonb_build_object` of column text values. The bucket is the first 32 bits of `md5(key)` modulo N, computed in SQL on both sides and mirrored in Java, so two different databases agree. `JdbcRowSource` streams a bucket inside a read-only transaction. `POST /api/reconcile` runs it on demand against a read login configured per upstream.
 
 ## Consequences
 
@@ -27,7 +28,8 @@ proving that the copy equals the source. CDC is trusted to be correct, and nothi
   for flakiness.
 - Fragments must be idempotent: a timed-out attempt may still run briefly when its retry starts.
 - Comparing live data races with in-flight changes, so a diverged bucket should be re-checked after a delay.
-- Not built: JDBC row sources, a schedule, and a network transport for remote workers. Comparing source rows
-  with sink JSON also requires one canonical representation for both sides (timestamps, decimals, bytes).
+- Only PostgreSQL upstreams are supported, and only text, integer, numeric and boolean columns are compared, because those have the same text form upstream and in the sink. Timestamps, floats, bytes and JSON are encoded by Debezium differently, so a difference confined to them is not detected. Tombstoned rows are ignored on the sink side.
+- Verified: the SQL ran on PostgreSQL 16 (equal data, injected divergence, composite keys, awkward strings, bucket agreement with Java). The JDBC classes and Spring wiring are tested with fakes or compile-checked only.
+- Not built: a schedule, MySQL upstreams, and a network transport for remote workers.
 - This is deliberately not a general distributed engine. Adding one without a query planner would be
   over-engineering.

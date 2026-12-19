@@ -130,6 +130,7 @@ flowchart LR
   CP -- "add delta" --> META
   QS -- "datamesh_reader: SELECT on dm only" --> VIEWS
   REC -. "digest per bucket" .-> RAW
+  REC -. "same digest, read-only login" .-> PG
   CONS -- "poison record pointer" --> DLQ
   API -- "PUT /connectors" --> CONNECT
   WD -- "restart failed tasks" --> CONNECT
@@ -398,7 +399,7 @@ POST /api/sources
   "host": "postgres", "port": 5432,
   "database": "crm",
   "username": "debezium",
-  "passwordEnvVar": "DBZ_PG_PASSWORD",
+  "passwordEnvVar": "DM_PG_PASSWORD",
   "tables": ["public.customers"]
 }
 ```
@@ -471,6 +472,8 @@ Errors are returned as RFC 7807 problem documents.
 
 **Note on the status codes.** They come from QueryException.statusForSqlState. The mapping was unit-tested, the HTTP layer was not run.
 
+**Reconcile a table.** POST /api/reconcile with `{"sourceId": "pg_crm", "table": "public.customers", "buckets": 16}`. The response has `status` (CLEAN, DIVERGED or INCOMPLETE), the differing buckets with missing, extra and changed keys (capped at 100 each), and any buckets that could not be read. It needs a read login for the upstream in `datamesh.reconcile.sources.<id>`, with the password in an environment variable. Run it at a quiet moment, because changes still in flight look like divergence.
+
 **Demo script.** scripts/demo.sh supports up, register, status, changes, topics, metrics, registry-rule and down.
 
 ## 10. Security, scalability and observability
@@ -516,14 +519,14 @@ Grafana dashboards and OpenTelemetry tracing are part of the original design and
 
 ## 11. Milestones: built, verified, planned
 
-As of 2026-12-19. 138 automated tests pass on the portion of the code that does not need external libraries. Verification is described in three grades so nothing is overstated.
+As of 2026-12-19. 155 automated tests pass on the portion of the code that does not need external libraries. Verification is described in three grades so nothing is overstated.
 
 | Milestone | Scope | Built | Verified how | Still open |
 | --- | --- | --- | --- | --- |
 | M1 Capture and idempotent apply | Source API, Debezium config generation, watchdog, consumer, DLQ, replay, Docker stack | Yes | Core logic: unit tests, mutation check, 400-event property test. Compose file: validated by docker compose config. Diagrams: parsed | Spring and Kafka classes were never compiled. The stack was never started (no Docker daemon, Maven Central blocked in the build sandbox) |
 | M2 Durable materialisation | PostgreSQL store, catalog, schema versioning and drift, typed views, checkpoints, failure classification | Yes: store, catalog, SQL, repositories, checkpoints, classifier, consumer wiring, sink database in compose | SQL executed on real PostgreSQL 16: ordering, tombstones, 8 parallel writers, schema lifecycle, checkpoints. Found and fixed a view-rebuild bug this way. Classifier, tracker, JSON and SQL generators are unit-tested. JDBC classes and Spring wiring are compile-checked only (no JDBC driver, no Maven Central) | Run end to end with Docker. Confirm the connect.name properties on real Avro messages |
 | M3 Query service (Calcite not built) | Built: read-only query API, least-privilege reader role, dataset freshness listing, cross-source joins as plain SQL. Not built: Apache Calcite planner and live pushdown | Partly: query service, reader role, dataset listing | Reader role attacked on real PostgreSQL 16: writes, DDL, COPY PROGRAM, file reads, SET ROLE and raw-table reads all refused. Limits, formatter and service unit-tested with fakes. Found that the session can override the role’s statement\_timeout, so the service sets its own client-side timeout | Calcite needs Maven Central to resolve. The query controllers and JDBC service are compile-checked only |
-| M4 Coordinator and reconciliation | Fragment coordinator (backpressure, retries, quarantine, timeouts, cancel) and a bucketed source-versus-sink reconciler | Yes, with in-process workers | Unit tests with injected failures: concurrency never above the cap, retry on another worker, quarantine, hung-worker timeout, cancel keeps partial results, unreadable buckets give INCOMPLETE and never CLEAN. Suite repeated 8 times with no flaky result | No network transport for remote workers. The reconciler has no JDBC row sources yet, and comparing source rows with sink JSON needs one canonical form for both |
+| M4 Coordinator and reconciliation | Fragment coordinator (backpressure, retries, quarantine, timeouts, cancel) and a bucketed source-versus-sink reconciler | Yes: in-process workers, JDBC row sources for PostgreSQL upstreams, POST /api/reconcile | Unit tests with injected failures: concurrency never above the cap, retry on another worker, quarantine, hung-worker timeout, cancel keeps partial results, unreadable buckets give INCOMPLETE and never CLEAN. Suite repeated 8 times with no flaky result. The reconcile SQL ran on PostgreSQL 16: matching data shows no difference, injected changes appear in exactly the predicted buckets, and SQL buckets equal Java buckets for 706 keys including unicode. The JDBC classes and wiring are tested with fakes only | No network transport for remote workers. Reconciliation is on demand, not scheduled. It covers PostgreSQL upstreams and compares only text, integer, numeric and boolean columns, so a difference confined to timestamps, floats, bytes or JSON is not detected |
 
 **Verification grades.**
 

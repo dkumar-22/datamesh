@@ -72,6 +72,20 @@ datamesh:
     replay-on-start: false
   sink:
     checkpoint-flush-ms: 5000
+  reconcile:
+    # Read login per upstream PostgreSQL. The password is read from the named environment variable.
+    sources:
+      pg_crm:
+        url: jdbc:postgresql://localhost:5432/crm
+        username: debezium
+        password-env-var: DBZ_PG_PASSWORD
+    default-buckets: 16
+    max-buckets: 256
+    workers: 3
+    max-in-flight: 3
+    max-attempts: 3
+    fragment-timeout-seconds: 120
+    query-timeout-seconds: 60
   query:
     # Logs in as the read-only role created by infra/sink/init/01-reader-role.sh
     url: ${QUERY_DB_URL:jdbc:postgresql://localhost:5434/datamesh}

@@ -88,7 +88,7 @@ If you remember one list for interviews, remember this one.
 | Spike in `DUPLICATE` / `STALE` ratio | Replays, rebalances or upstream trouble | `datamesh_cdc_events_total{result=...}` |
 | Under-replicated partitions, offline partitions | Broker health | Kafka |
 | Registry health, schema registration failures | Capture will pause | Registry |
-| Row-count / checksum reconciliation per table | The only detector for silent divergence (TRUNCATE, bugs) | `Reconciler` exists and is tested with fakes. It has no JDBC row sources or schedule yet |
+| Row-count / checksum reconciliation per table | The only detector for silent divergence (TRUNCATE, bugs) | `POST /api/reconcile` (PostgreSQL upstreams, on demand; not scheduled) |
 
 Reconciliation matters because every mechanism above can fail in a way that looks healthy. Counting rows in
 the source and the copy periodically is the independent check that catches what the others miss.
@@ -120,7 +120,7 @@ Setup: `cp .env.example .env`, `scripts/demo.sh up`, `mvn spring-boot:run`, `scr
 
 1. One Kafka broker and one Connect worker: both are SPOFs here. One sink PostgreSQL is a SPOF for apply and queries.
 2. No authentication on the API; secrets by environment variable only.
-3. Reconciliation logic is built and tested, but not connected to real databases or scheduled, so TRUNCATE-style silent divergence is still not detected in a running system.
+3. Reconciliation runs on demand for PostgreSQL upstreams and compares text, integer, numeric and boolean columns only. It is not scheduled, so TRUNCATE-style silent divergence is detected only when someone runs it.
 4. Positions are only comparable within one log lineage: a recreated slot or a restore needs a re-snapshot.
 5. Cross-table atomicity is not preserved: rows changed in one source transaction become visible separately.
 6. The Spring application, the Kafka consumer, the JDBC classes and the Docker stack have not been run end to end (see the README). SQL was executed on PostgreSQL 16.

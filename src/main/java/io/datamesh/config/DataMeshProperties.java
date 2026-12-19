@@ -1,9 +1,11 @@
 package io.datamesh.config;
 
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "datamesh")
-public record DataMeshProperties(Connect connect, Cdc cdc, Watchdog watchdog, Sink sink, Query query) {
+public record DataMeshProperties(Connect connect, Cdc cdc, Watchdog watchdog, Sink sink, Query query,
+        Reconcile reconcile) {
 
     public record Connect(
             String url,
@@ -32,4 +34,14 @@ public record DataMeshProperties(Connect connect, Cdc cdc, Watchdog watchdog, Si
      */
     public record Query(String url, String username, String password, int defaultMaxRows, int hardMaxRows,
             int timeoutSeconds, int maxSqlLength) {}
+
+    /**
+     * Reconciliation of the copy against upstream. {@code sources} maps a source id to a read login for that
+     * upstream database; the password is read from the environment variable named by {@code passwordEnvVar},
+     * never from configuration files. Only PostgreSQL upstreams are supported.
+     */
+    public record Reconcile(Map<String, SourceDb> sources, int defaultBuckets, int maxBuckets, int workers,
+            int maxInFlight, int maxAttempts, int fragmentTimeoutSeconds, int queryTimeoutSeconds) {}
+
+    public record SourceDb(String url, String username, String passwordEnvVar) {}
 }
