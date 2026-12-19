@@ -496,7 +496,7 @@ Errors are returned as RFC 7807 problem documents.
 | More tables | More topics. Each is partitioned, so apply parallelism grows with partitions | Connect task count: one task per source because a log is read in order |
 | More throughput on apply | Add consumers to the group, up to the partition count. Keyed by primary key, so order per row holds | One hot key is serialised in one partition |
 | More sources | One connector per source. Add Connect workers to spread them | Each connector is single-threaded on its log |
-| Large queries | Plain SQL on PostgreSQL today (a read replica is the next step). Calcite pushdown is planned. The coordinator parallelises reconciliation, not user queries | Not built yet |
+| Large queries | Plain SQL on PostgreSQL today (a read replica is the next step). Calcite pushdown is planned. The coordinator parallelises reconciliation, not user queries | One sink instance, JSONB scans |
 | Storage | Compacted topics hold roughly the live row count, not the history. Sink grows with rows | Raw JSONB is larger than typed columns. Acceptable trade-off for schema safety |
 
 **Bottleneck order to expect.** First the single-threaded log reader per source, then hot keys, then sink write rate. Each has a different fix (split sources by table group, re-key or accept, batch writes).
@@ -541,3 +541,5 @@ As of 2026-12-19. 138 automated tests pass on the portion of the code that does 
 | Restart budget reset on any healthy check | A connector that failed every minute would flap forever | Budget resets only after a stability window |
 | DLQ name matched the consumer’s topic pattern | Dead letters could be re-consumed in a loop | DLQ name has no dots |
 | CREATE OR REPLACE VIEW for schema changes | PostgreSQL cannot change a view column’s type this way, so widening would crash | Drop and create in one transaction |
+| Checkpoints stored as cumulative counts | After a restart the in-memory count starts at zero and would overwrite the stored total | Flush deltas that SQL adds to the stored total. Phase never reverts and position only moves forward |
+| Relying on the reader role's statement_timeout | A session can reset it, and a test let a 17 second sleep run past a 15 second cap | The service sets a client-side JDBC timeout as well |
