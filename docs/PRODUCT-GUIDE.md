@@ -223,77 +223,77 @@ How each situation is handled, grouped by where it happens.
 
 ### Data changes
 
-|  Case | What happens |
-|  --- | --- |
-|  New row (op c) | Position is newer than nothing, so APPLIED. Row stored as JSONB. |
-|  Update (op u) | Newer position replaces the stored image. |
-|  Delete (op d) | Stored as a tombstone with the delete’s position. Row disappears from the typed view but old events cannot revive it. |
-|  Primary key changes | Debezium emits a delete for the old key and a create for the new one. Each is a different row id, both handled normally. |
-|  Initial snapshot (op r) | Existing rows arrive as reads, treated like creates. Live changes during the snapshot carry later positions and win. |
-|  NULL column values | Preserved. The row image keeps null keys (a plain map copy would drop them). |
-|  64-bit integers | Serialised as exact JSON integers, never through floating point. |
-|  Binary and decimal columns | Binary is base64. Decimals are emitted as strings (decimal.handling.mode=string), then cast to NUMERIC in the typed view. |
-|  TRUNCATE | Not captured. The mapper rejects op t instead of ignoring it, so it shows up as a dead letter. |
-|  Same table name in two sources | Row id is source / table / key and dataset id includes the source, so they never collide. |
+| Case | What happens |
+| --- | --- |
+| New row (op c) | Position is newer than nothing, so APPLIED. Row stored as JSONB. |
+| Update (op u) | Newer position replaces the stored image. |
+| Delete (op d) | Stored as a tombstone with the delete’s position. Row disappears from the typed view but old events cannot revive it. |
+| Primary key changes | Debezium emits a delete for the old key and a create for the new one. Each is a different row id, both handled normally. |
+| Initial snapshot (op r) | Existing rows arrive as reads, treated like creates. Live changes during the snapshot carry later positions and win. |
+| NULL column values | Preserved. The row image keeps null keys (a plain map copy would drop them). |
+| 64-bit integers | Serialised as exact JSON integers, never through floating point. |
+| Binary and decimal columns | Binary is base64. Decimals are emitted as strings (decimal.handling.mode=string), then cast to NUMERIC in the typed view. |
+| TRUNCATE | Not captured. The mapper rejects op t instead of ignoring it, so it shows up as a dead letter. |
+| Same table name in two sources | Row id is source / table / key and dataset id includes the source, so they never collide. |
 
 ### Delivery and ordering
 
-|  Case | What happens |
-|  --- | --- |
-|  Duplicate delivery | Position equals stored: DUPLICATE, no change. |
-|  Late or reordered event | Position below stored: STALE, no change. |
-|  Late update after a delete | Tombstone position is higher, so STALE. No resurrection. |
-|  MySQL multi-row event (same file and offset) | The row index within the event is the tiebreak, so the position is still strictly ordered. |
-|  Concurrent writers on the same key | The conditional write is one atomic statement. No application locks. |
-|  Consumer crashes after apply, before commit | Offset not committed, event redelivered, applies as DUPLICATE. |
-|  Replay from an earlier offset | Whole history re-applies and converges to the same state. Group must be stopped first. |
-|  Hot key | All changes for one key go through one partition in order. That key is limited to one consumer’s speed. Accepted trade-off for ordering. |
+| Case | What happens |
+| --- | --- |
+| Duplicate delivery | Position equals stored: DUPLICATE, no change. |
+| Late or reordered event | Position below stored: STALE, no change. |
+| Late update after a delete | Tombstone position is higher, so STALE. No resurrection. |
+| MySQL multi-row event (same file and offset) | The row index within the event is the tiebreak, so the position is still strictly ordered. |
+| Concurrent writers on the same key | The conditional write is one atomic statement. No application locks. |
+| Consumer crashes after apply, before commit | Offset not committed, event redelivered, applies as DUPLICATE. |
+| Replay from an earlier offset | Whole history re-applies and converges to the same state. Group must be stopped first. |
+| Hot key | All changes for one key go through one partition in order. That key is limited to one consumer’s speed. Accepted trade-off for ordering. |
 
 ### Bad data and downstream failure
 
-|  Case | What happens |
-|  --- | --- |
-|  Malformed or unmappable message | Non-retryable. Goes to the DLQ as a pointer: topic, partition, offset, error. Partition keeps moving. |
-|  DLQ publish fails | The record is redelivered, never skipped. |
-|  Transient sink error | Retried without limit, backoff 1s doubling to 30s (see the next row). |
-|  Sink down for a long time | Classified as infrastructure from the SQLSTATE and exception type. The record is retried without limit with 1s to 30s backoff, so the partition pauses, lag grows, and nothing is dead-lettered. Data errors skip retries and go straight to the DLQ. |
-|  Poison message loop | DLQ topic name has no dots, so the consumer’s topic pattern cannot re-consume it. |
+| Case | What happens |
+| --- | --- |
+| Malformed or unmappable message | Non-retryable. Goes to the DLQ as a pointer: topic, partition, offset, error. Partition keeps moving. |
+| DLQ publish fails | The record is redelivered, never skipped. |
+| Transient sink error | Retried without limit, backoff 1s doubling to 30s (see the next row). |
+| Sink down for a long time | Classified as infrastructure from the SQLSTATE and exception type. The record is retried without limit with 1s to 30s backoff, so the partition pauses, lag grows, and nothing is dead-lettered. Data errors skip retries and go straight to the DLQ. |
+| Poison message loop | DLQ topic name has no dots, so the consumer’s topic pattern cannot re-consume it. |
 
 ### Infrastructure failures
 
-|  Case | What happens |
-|  --- | --- |
-|  Connector task FAILED | Watchdog restarts it with exponential backoff and an attempt cap. |
-|  Flapping connector | Budget resets only after a stability window of healthy checks, so a connector that dies every minute still exhausts its attempts. Found and fixed during the build. |
-|  Attempts exhausted | Watchdog stops restarting and the source is reported FAILED for a human. |
-|  Kafka Connect worker down | Connectors stop. On restart they resume from offsets stored in Kafka. Single worker is a SPOF in the dev stack. |
-|  Source database down | Debezium retries, then resumes from the stored position. |
-|  WAL growth from a stalled slot | PostgreSQL keeps WAL for the slot. max\_slot\_wal\_keep\_size=2GB caps it. Past the cap the slot is invalidated and the source needs a fresh snapshot. Alert on slot lag. |
-|  Schema registry down | Cached schemas keep working. New schema registration waits. |
-|  Broker down | Producers and consumers stall and resume. Single broker in dev is a SPOF. |
-|  Lost state store | Rebuild by replay. Possible because topics are compacted and keep the latest image per key. |
-|  PostgreSQL failover on the source | Positions may restart. Idempotent ordering breaks until the dataset is re-snapshotted. |
+| Case | What happens |
+| --- | --- |
+| Connector task FAILED | Watchdog restarts it with exponential backoff and an attempt cap. |
+| Flapping connector | Budget resets only after a stability window of healthy checks, so a connector that dies every minute still exhausts its attempts. Found and fixed during the build. |
+| Attempts exhausted | Watchdog stops restarting and the source is reported FAILED for a human. |
+| Kafka Connect worker down | Connectors stop. On restart they resume from offsets stored in Kafka. Single worker is a SPOF in the dev stack. |
+| Source database down | Debezium retries, then resumes from the stored position. |
+| WAL growth from a stalled slot | PostgreSQL keeps WAL for the slot. max\_slot\_wal\_keep\_size=2GB caps it. Past the cap the slot is invalidated and the source needs a fresh snapshot. Alert on slot lag. |
+| Schema registry down | Cached schemas keep working. New schema registration waits. |
+| Broker down | Producers and consumers stall and resume. Single broker in dev is a SPOF. |
+| Lost state store | Rebuild by replay. Possible because topics are compacted and keep the latest image per key. |
+| PostgreSQL failover on the source | Positions may restart. Idempotent ordering breaks until the dataset is re-snapshotted. |
 
 ### Schema change
 
-|  Case | What happens |
-|  --- | --- |
-|  Column added | Additive. New schema version, new column nullable (older rows have no value). View rebuilt. |
-|  Type widened (INTEGER to BIGINT) | Applied as a new version. |
-|  Anything to TEXT | Allowed, every value has a text form. |
-|  Column removed or type narrowed | Held as pending drift. Raw data keeps flowing. Typed view stays on the old schema until an operator accepts. |
-|  Breaking and additive in one change | Nothing applied partially. The whole change is held. |
-|  Unknown Debezium logical type | Falls back to TEXT, not a guess. |
-|  Dataset name over 63 bytes | Shortened with a hash suffix so two long names cannot collapse into one table. |
-|  Hostile column or dataset name | Validated against a strict alphabet and quoted. Values are always bound parameters. |
+| Case | What happens |
+| --- | --- |
+| Column added | Additive. New schema version, new column nullable (older rows have no value). View rebuilt. |
+| Type widened (INTEGER to BIGINT) | Applied as a new version. |
+| Anything to TEXT | Allowed, every value has a text form. |
+| Column removed or type narrowed | Held as pending drift. Raw data keeps flowing. Typed view stays on the old schema until an operator accepts. |
+| Breaking and additive in one change | Nothing applied partially. The whole change is held. |
+| Unknown Debezium logical type | Falls back to TEXT, not a guess. |
+| Dataset name over 63 bytes | Shortened with a hash suffix so two long names cannot collapse into one table. |
+| Hostile column or dataset name | Validated against a strict alphabet and quoted. Values are always bound parameters. |
 
 ### Security and operations
 
-|  Case | What happens |
-|  --- | --- |
-|  Database password | Never stored. A source holds only an environment variable name. Kafka Connect resolves it at runtime. .env is git-ignored. |
-|  Capture user | Least privilege: replication and read only, no write access to the source. |
-|  API access | Not authenticated yet. Must sit behind a gateway. Documented gap. |
+| Case | What happens |
+| --- | --- |
+| Database password | Never stored. A source holds only an environment variable name. Kafka Connect resolves it at runtime. .env is git-ignored. |
+| Capture user | Least privilege: replication and read only, no write access to the source. |
+| API access | Not authenticated yet. Must sit behind a gateway. Documented gap. |
 
 ## 7. Failure handling and recovery drills
 
