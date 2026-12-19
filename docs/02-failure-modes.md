@@ -8,8 +8,9 @@ Legend for the *Status* column: **Built** = implemented in this repo. **Config**
 configuration of a standard component. **Planned** = known gap with a milestone. **Doc** = operational
 procedure, not code.
 
-Nothing here has been run end to end yet. Section 7 lists drills for you to run and record. Only claim in an
-interview what you have observed.
+The SQL and core logic behind these rows were executed in tests (see [PRODUCT-GUIDE.md](PRODUCT-GUIDE.md),
+section 11). The full stack has not been run end to end yet. Section 7 lists drills to run and record.
+Only claim what you have observed.
 
 ---
 
@@ -56,9 +57,9 @@ interview what you have observed.
 | D2 | **Out-of-order or replayed old event** | An older event arrives after a newer one. | Counted as `STALE`; ignored. | Built | Never use wall-clock time for this decision. |
 | D3 | **Poison record (undecodable, malformed)** | Retrying can never succeed; left alone it would block the partition forever. | Not retried; a pointer goes to `datamesh-cdc-dlq`; processing continues. | Built | **Alert on any DLQ entry.** It means the copy may diverge. Pointers can dangle after compaction, so inspect promptly. |
 | D4 | **DLQ write fails** | If we skipped anyway we would lose the record silently. | The error handler does **not** skip: the container redelivers. | Built | Monitor Kafka health. |
-| D5 | **Transient sink failure** | Retried with backoff (0.5 s to 10 s, 5 times), then dead-lettered. | Built for the in-memory store. | **Planned (M2)** | With a real database, an outage longer than about 15 s would dead-letter every record. Infrastructure errors must **pause consumption** (circuit breaker) and only data errors go to the DLQ. |
-| D6 | **App restart with the volatile in-memory store** | State is gone but Kafka offsets say "caught up". Committing offsets with in-memory state would silently lose data. | `replay-on-start=true` rewinds to the beginning on every assignment; compacted topics make the rebuild complete. | Built (for M1) | Replaced by a durable store in M2. |
-| D7 | **Decimal columns** | Avro logical types are not applied, so DECIMAL arrives as raw bytes. | Documented. | Planned (M2) | Decode logical types when mapping to typed columns. |
+| D5 | **Sink or catalog unavailable** | Applying fails for every record. Dead-lettering would discard good data. | `FailureClassifier` marks it infrastructure: retry with backoff (1 s doubling to 30 s, unlimited), offsets not committed, so the backlog waits in Kafka. | Built (classifier unit-tested; the retry wiring is compile-checked only) | Alert on consumer lag. Retention must exceed the longest tolerated outage. |
+| D6 | **App restart** | State is in the durable sink, so nothing is lost and no replay is needed. | `replay-on-start` is now `false`. Position comparison makes a replay harmless anyway. | Built (SQL verified on PostgreSQL 16) | A restored sink backup that is older than the Kafka offsets loses the gap: use a replay after any restore. |
+| D7 | **Decimal columns** | Avro DECIMAL arrives as bytes. | Connector emits `decimal.handling.mode=string`, kept exact and typed as `numeric` in the view. | Built | None known. |
 
 ## 5. Control plane
 
@@ -87,7 +88,7 @@ If you remember one list for interviews, remember this one.
 | Spike in `DUPLICATE` / `STALE` ratio | Replays, rebalances or upstream trouble | `datamesh_cdc_events_total{result=...}` |
 | Under-replicated partitions, offline partitions | Broker health | Kafka |
 | Registry health, schema registration failures | Capture will pause | Registry |
-| Row-count / checksum reconciliation per table | The only detector for silent divergence (TRUNCATE, bugs) | Scheduled job (**planned**) |
+| Row-count / checksum reconciliation per table | The only detector for silent divergence (TRUNCATE, bugs) | `Reconciler` exists and is tested with fakes. It has no JDBC row sources or schedule yet |
 
 Reconciliation matters because every mechanism above can fail in a way that looks healthy. Counting rows in
 the source and the copy periodically is the independent check that catches what the others miss.
@@ -117,11 +118,11 @@ Setup: `cp .env.example .env`, `scripts/demo.sh up`, `mvn spring-boot:run`, `scr
 
 ## 8. Known gaps (say these before the interviewer finds them)
 
-1. The sink is in memory. Durable, transactional materialisation is Milestone 2.
-2. One Kafka broker and one Connect worker: both are SPOFs here.
-3. No authentication on the API; secrets by environment variable only.
-4. No row-count reconciliation, so silent divergence (TRUNCATE) is documented but not detected.
-5. Infrastructure vs. data failures are not yet distinguished in the consumer (D5).
-6. Positions are only comparable within one log lineage: a recreated slot or a restore needs a re-snapshot.
-7. Cross-table atomicity is not preserved: rows changed in one source transaction become visible separately.
-8. The Spring application and the Docker stack have not yet been run end to end (see the README).
+1. One Kafka broker and one Connect worker: both are SPOFs here. One sink PostgreSQL is a SPOF for apply and queries.
+2. No authentication on the API; secrets by environment variable only.
+3. Reconciliation logic is built and tested, but not connected to real databases or scheduled, so TRUNCATE-style silent divergence is still not detected in a running system.
+4. Positions are only comparable within one log lineage: a recreated slot or a restore needs a re-snapshot.
+5. Cross-table atomicity is not preserved: rows changed in one source transaction become visible separately.
+6. The Spring application, the Kafka consumer, the JDBC classes and the Docker stack have not been run end to end (see the README). SQL was executed on PostgreSQL 16.
+7. Apache Calcite federation is not built. Cross-source queries work because all sources land in one PostgreSQL.
+8. The query role's `statement_timeout` is a session-overridable default. The service sets a client-side timeout as well.

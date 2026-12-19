@@ -1,18 +1,21 @@
-# DataMesh architecture (Milestone 1: CDC foundation)
+# DataMesh architecture
 
 This document explains **what the system does, how data flows, and where each guarantee comes from**.
 The decisions behind it are in [`adr/`](adr/). The failure analysis is in
 [`02-failure-modes.md`](02-failure-modes.md).
 
-## 1. What Milestone 1 delivers
+## 1. What it delivers
 
 Continuously capture every insert, update and delete from PostgreSQL and MySQL, move them reliably through
-Kafka with managed schemas, and apply them to a copy so that the copy is **correct even though delivery is
-at-least-once**. Plus a control plane to register and operate those sources, and the safety nets
-(self-healing, DLQ, replay, metrics) a real system needs.
+Kafka with managed schemas, and apply them to a **durable PostgreSQL copy** so that the copy is **correct
+even though delivery is at-least-once**. Around that: a control plane to register and operate sources,
+safety nets (self-healing, DLQ, replay, metrics), a schema catalog with drift handling, a read-only SQL
+query service, and a reconciler that proves the copy equals the source.
 
-Not yet built (and not claimed): durable materialisation (M2), the federated SQL engine (M3), the
-distributed executor (M4). MongoDB, REST and Kafka-as-source connectors are future work.
+Not built (and not claimed): the Apache Calcite planner with live pushdown (blocked here by Maven Central
+access), remote workers over a network, MongoDB, REST and Kafka-as-source connectors.
+[`PRODUCT-GUIDE.md`](PRODUCT-GUIDE.md) has the glossary, case handbook and the verification status per
+milestone.
 
 ## 2. The big picture
 
@@ -40,8 +43,17 @@ flowchart LR
     API["Source Connector Manager<br/>REST API, stateless"]
     WD["Watchdog<br/>bounded auto-restart"]
     CONS["Change consumer<br/>map, then idempotent apply"]
-    STORE[("State store<br/>in-memory in M1")]
+    DS["Dataset manager<br/>schema tracker, drift policy"]
+    CP["Checkpoint tracker<br/>delta flush"]
+    QS["Query service<br/>limits, read-only"]
+    REC["Reconciler<br/>coordinator + workers"]
     REPLAY["Replay service"]
+  end
+
+  subgraph SINK["Sink PostgreSQL"]
+    RAW[("dm_raw: JSONB latest state<br/>+ position, tombstones")]
+    VIEWS[("dm: typed views")]
+    META[("dm_meta: catalog,<br/>drift, checkpoints")]
   end
 
   PG --> D1
@@ -53,7 +65,14 @@ flowchart LR
   T1 --> CONS
   T2 --> CONS
   CONS -. "decode via schema id" .-> REG
-  CONS --> STORE
+  CONS --> DS
+  CONS -- "conditional upsert" --> RAW
+  DS -- "register schema, rebuild view" --> META
+  DS --> VIEWS
+  CONS --> CP
+  CP -- "add delta" --> META
+  QS -- "datamesh_reader: SELECT on dm only" --> VIEWS
+  REC -. "digest per bucket" .-> RAW
   CONS -- "poison record pointer" --> DLQ
   API -- "PUT /connectors" --> CONNECT
   WD -- "restart failed tasks" --> CONNECT
@@ -70,8 +89,12 @@ flowchart LR
 | Apicurio registry | Store Avro schemas, enforce compatibility | Schemas (in a Kafka topic) | Messages carry a 4-byte schema id, not the schema |
 | Source Connector Manager | Register and operate sources | **None** (Kafka Connect is the truth) | `POST /api/sources` is idempotent |
 | Watchdog | Restart FAILED connectors safely | Retry budget per connector (memory) | Backoff, attempt cap, stability window |
-| Change consumer | Decode, map, apply, count | Nothing durable in M1 | Offsets committed after apply |
-| State store | Hold current state per row | Rows plus delete tombstones | Interface is the M2 seam |
+| Change consumer | Decode, map, observe schema, apply, count | Nothing (state is in the sink) | Offsets committed after apply |
+| Sink store (`PostgresStateStore`) | Hold current state per row, apply by conditional upsert | `dm_raw` rows plus tombstones | Behind the `StateStore` interface; an in-memory version is used in unit tests |
+| Dataset manager and catalog | Version schemas, hold breaking changes, rebuild typed views | `dm_meta` | See ADR-006 |
+| Checkpoint tracker | Per-dataset progress and freshness | `dm_meta.checkpoint` (informational) | Flushes deltas on a schedule; never gates correctness |
+| Query service | Run read-only SQL over `dm` | None | The database role is the boundary (ADR-007) |
+| Reconciler and coordinator | Compare source and sink per hash bucket, in parallel | None | See ADR-008 |
 | DLQ publisher | Record unprocessable events | DLQ topic | Pointers, not payload copies |
 | Replay service | Rewind a consumer group | None | Group must be stopped |
 
@@ -174,9 +197,10 @@ flowchart TD
   E --> F{"Outcome"}
   F -- "APPLIED" --> G["count applied, record lag"]
   F -- "DUPLICATE or STALE" --> H["count, no state change"]
-  E -- "transient error" --> R["Retry: 0.5s doubling to 10s, 5 times"]
-  R -- "still failing" --> X
+  E -- "failure" --> FC{"FailureClassifier"}
+  FC -- "infrastructure: store, catalog, network" --> R["Retry forever: 1s doubling to 30s, offset not committed"]
   R -- "recovered" --> E
+  FC -- "data: constraint, type, bad argument" --> X
   X --> P["Write pointer to DLQ, synchronously"]
   P -- "DLQ write failed" --> Q["Do NOT skip: container redelivers the record"]
   P -- "ok" --> N["Continue with next record"]
@@ -186,6 +210,11 @@ flowchart TD
   N --> O
 ```
 
+**Why classify.** A bad row will fail forever, so retrying it blocks the partition; a broken database fails
+every row, so sending them to the DLQ would throw away good data. Retrying the first and dead-lettering the
+second are both wrong, so the handler picks per error: SQLSTATE classes 22 and 23 are data; 08, 40, 53, 57
+and 58 are infrastructure; unknown defaults to infrastructure (it is cheaper to wait than to lose data).
+
 ## 8. Where each guarantee comes from
 
 | Property | Mechanism | What breaks it |
@@ -194,7 +223,11 @@ flowchart TD
 | Per-row order | Key is the PK, so one partition, one consumer thread per partition | Changing the partition count; a table without a PK |
 | Duplicates are harmless | Conditional write: apply only if position is newer | Comparing positions across different log lineages (slot recreated, restored backup) |
 | Deleted rows stay deleted | Tombstone with position | Purging tombstones while replays can still occur |
-| Bad data cannot wedge a partition | Non-retryable errors go to the DLQ | A failing DLQ (then it deliberately retries rather than skipping) |
+| Bad data cannot wedge a partition | Data errors go straight to the DLQ | A failing DLQ (then it deliberately retries rather than skipping) |
+| Infrastructure outage loses nothing | Offsets are not committed while the sink is down; retry with capped backoff | A retention shorter than the outage |
+| Schema change cannot corrupt data | Raw state is schema-less JSONB; typed views are rebuilt atomically; breaking changes are held, not applied | Dropping and re-adding a column with a new meaning |
+| Queries cannot change data | Read-only role on schema `dm` only, plus read-only transaction | Granting the role more |
+| The copy is provably right | Reconciler digests per bucket | Rows in flight during a comparison (re-check diverged buckets) |
 | Undecodable data is detected, not guessed | Strict schema decoding via the registry | Registry unavailable for ids not yet cached |
 
 ## 9. Design principles worth saying out loud
@@ -219,6 +252,7 @@ flowchart TD
 | Secrets | Environment variables | Secrets manager config provider with rotation |
 | Registry | Single instance, no compatibility rule | HA, global `BACKWARD` (or `FULL`) rule, artifacts protected |
 | Source databases | Local containers | Capture from a replica where possible; read-only user; slot lag alerts |
-| State store | In memory | Durable, transactional (M2) |
+| Sink PostgreSQL | One instance | Managed HA PostgreSQL with a read replica for the query role, partitioned raw tables for very large datasets |
+| Query role | Statement timeout is a default the session can override | Enforce limits at a pooler or cluster setting as well |
 | Observability | Metrics endpoint only | Dashboards plus alerts (list in `02-failure-modes.md`), traces, runbooks |
 | Delivery | Compose | Kubernetes with an operator such as Strimzi, or a managed service, with GitOps for connector configs |

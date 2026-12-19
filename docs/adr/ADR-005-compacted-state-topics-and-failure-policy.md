@@ -1,6 +1,6 @@
 # ADR-005: Compacted state topics, and how the consumer handles bad records
 
-**Status:** Accepted
+**Status:** Accepted. Point 2 of the failure policy is superseded by [ADR-006](ADR-006-durable-sink-and-failure-classification.md).
 
 ## Context
 
@@ -42,7 +42,5 @@ log or event-sourcing consumer, which must stop and alert instead.
   the tombstone is eventually purged. Such a consumer must rebuild from scratch.
 - Pointers can dangle: compaction may remove the record at a dead-lettered offset once a newer event for that
   key exists. Alert on any DLQ entry and inspect it promptly.
-- **Known gap (Milestone 2):** an outage of a *durable* sink longer than the retry window would dead-letter
-  every record. Infrastructure failures must instead pause consumption (circuit breaker) while only data
-  failures go to the DLQ. The in-memory Milestone 1 store cannot fail transiently, so this is not yet exercised.
+- The gap noted here (a long sink outage dead-lettering every record) is closed by ADR-006.
 - A DLQ entry is a **data-divergence alarm**, not an informational log line.
