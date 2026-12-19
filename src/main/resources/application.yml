@@ -4,6 +4,40 @@ server:
 spring:
   application:
     name: datamesh
+  kafka:
+    # Address as seen from the HOST (the compose file publishes this external listener).
+    bootstrap-servers: localhost:29092
+    consumer:
+      # A brand-new consumer group must start from the beginning, otherwise it would miss the
+      # snapshot events that were published before the group existed.
+      auto-offset-reset: earliest
+      # We never auto-commit: offsets are committed by the listener container only AFTER the
+      # record has been applied (at-least-once; the sink is idempotent so redelivery is harmless).
+      enable-auto-commit: false
+      key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        # ErrorHandlingDeserializer turns an undecodable record into an exception handled by the
+        # error handler (retry / DLQ) instead of an infinite poll loop on a poison pill.
+        spring.deserializer.key.delegate.class: io.apicurio.registry.serde.avro.AvroKafkaDeserializer
+        spring.deserializer.value.delegate.class: io.apicurio.registry.serde.avro.AvroKafkaDeserializer
+        # Registry address as seen from the HOST. Wire-format settings MUST match the converter
+        # settings produced by DebeziumConfigFactory (Confluent format, content-id based).
+        apicurio.registry.url: http://localhost:8081/apis/registry/v2
+        apicurio.registry.as-confluent: "true"
+        apicurio.registry.use-id: contentId
+        apicurio.registry.headers.enabled: "false"
+        # Pattern subscriptions only notice newly created topics when metadata refreshes.
+        metadata.max.age.ms: "30000"
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: "true"
+    listener:
+      ack-mode: batch
+      # One thread per partition up to this limit; per-key ordering is preserved because a key
+      # always maps to the same partition and a partition is owned by exactly one thread.
+      concurrency: 3
 
 datamesh:
   connect:
@@ -14,6 +48,15 @@ datamesh:
     topic-partitions: 3
     replication-factor: 1
     auto-create-publication: false
+  cdc:
+    group-id: datamesh-reference-sink
+    # <sourceId>.<schema-or-db>.<table>. Deliberately excludes heartbeat, schema-history,
+    # schema-change and transaction topics (they have fewer than 3 dot-separated parts).
+    topic-pattern: '^[a-z][a-z0-9_]{1,30}\.[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$'
+    # No dots in the name, so the pattern above can never match (and re-consume) the DLQ itself.
+    dlq-topic: datamesh-cdc-dlq
+    # The demo state store is in memory, so rebuild it from the topics on every start.
+    replay-on-start: true
   watchdog:
     enabled: true
     interval-ms: 30000
