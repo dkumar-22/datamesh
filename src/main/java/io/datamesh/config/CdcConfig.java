@@ -2,16 +2,18 @@ package io.datamesh.config;
 
 import io.datamesh.cdc.EnvelopeMapper;
 import io.datamesh.cdc.IdempotentApplier;
-import io.datamesh.cdc.InMemoryStateStore;
 import io.datamesh.cdc.StateStore;
 import io.datamesh.consumer.DeadLetterPointerPublisher;
+import io.datamesh.consumer.FailureClassifier;
 import java.time.Duration;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.listener.DefaultErrorHandler;
-import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
+import org.springframework.util.backoff.BackOff;
+import org.springframework.util.backoff.ExponentialBackOff;
+import org.springframework.util.backoff.FixedBackOff;
 
 /** Beans for the change-event consumer (data plane). */
 @Configuration
@@ -20,12 +22,6 @@ public class CdcConfig {
     @Bean
     EnvelopeMapper envelopeMapper() {
         return new EnvelopeMapper();
-    }
-
-    /** Milestone 1 reference store (volatile). Milestone 2 replaces it with a durable JDBC store. */
-    @Bean
-    StateStore stateStore() {
-        return new InMemoryStateStore();
     }
 
     @Bean
@@ -45,24 +41,29 @@ public class CdcConfig {
     }
 
     /**
-     * Failure policy for the change-event consumer. Spring Boot attaches this to the auto-configured
-     * listener container factory.
+     * Failure policy for the change-event consumer, driven by {@link FailureClassifier}.
      *
      * <ul>
-     *   <li>Transient failures (e.g. the sink is briefly unavailable): retry with exponential backoff.
-     *   <li>Malformed/undecodable data: retrying can never help, so skip straight to the DLQ.
-     *   <li>If even the DLQ publish fails, the record is NOT skipped: the container re-seeks and
+     *   <li><b>Infrastructure errors</b> (sink or catalog unreachable, deadlock, ...): retried without
+     *       limit, backing off from 1s to 30s. The partition pauses and lag grows (alertable); nothing
+     *       is dead-lettered because a dependency was down. Each retry returns to the poll loop, and
+     *       30s stays far below {@code max.poll.interval.ms}, so the consumer is not evicted.
+     *   <li><b>Data errors</b> (malformed envelope, a row the database rejects): retrying cannot help,
+     *       so the record goes straight to the dead-letter topic as a pointer.
+     *   <li>If the DLQ publish itself fails the record is NOT skipped: the container re-seeks and
      *       redelivers, so nothing is lost silently.
      * </ul>
      */
     @Bean
     DefaultErrorHandler cdcErrorHandler(DeadLetterPointerPublisher deadLetters) {
-        ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(5);
-        backOff.setInitialInterval(500);
-        backOff.setMultiplier(2.0);
-        backOff.setMaxInterval(10_000);
-        DefaultErrorHandler handler = new DefaultErrorHandler(deadLetters::publish, backOff);
-        handler.addNotRetryableExceptions(IllegalArgumentException.class);
+        ExponentialBackOff infrastructure = new ExponentialBackOff(1_000, 2.0);
+        infrastructure.setMaxInterval(30_000);
+        infrastructure.setMaxElapsedTime(Long.MAX_VALUE);
+        BackOff data = new FixedBackOff(0L, 0L); // no retries: straight to the recoverer
+
+        DefaultErrorHandler handler = new DefaultErrorHandler(deadLetters::publish, data);
+        handler.setBackOffFunction((record, ex) ->
+                FailureClassifier.isInfrastructure(ex) ? infrastructure : data);
         return handler;
     }
 }

@@ -3,7 +3,7 @@ package io.datamesh.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "datamesh")
-public record DataMeshProperties(Connect connect, Cdc cdc, Watchdog watchdog) {
+public record DataMeshProperties(Connect connect, Cdc cdc, Watchdog watchdog, Sink sink) {
 
     public record Connect(
             String url,
@@ -22,4 +22,7 @@ public record DataMeshProperties(Connect connect, Cdc cdc, Watchdog watchdog) {
             long baseBackoffSeconds,
             long maxBackoffSeconds,
             long stableAfterSeconds) {}
+
+    /** @param checkpointFlushMs how often sync progress is persisted to the catalog */
+    public record Sink(long checkpointFlushMs) {}
 }

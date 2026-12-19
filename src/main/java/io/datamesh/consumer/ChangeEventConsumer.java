@@ -1,15 +1,19 @@
 package io.datamesh.consumer;
 
+import io.datamesh.catalog.DatasetManager;
+import io.datamesh.catalog.DatasetRef;
 import io.datamesh.cdc.ChangeEvent;
 import io.datamesh.cdc.EnvelopeMapper;
 import io.datamesh.cdc.IdempotentApplier;
 import io.datamesh.cdc.WriteOutcome;
 import io.datamesh.config.DataMeshProperties;
+import io.datamesh.sync.CheckpointTracker;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -31,13 +35,17 @@ public class ChangeEventConsumer extends AbstractConsumerSeekAware {
 
     private final EnvelopeMapper mapper;
     private final IdempotentApplier applier;
+    private final DatasetManager datasets;
+    private final CheckpointTracker checkpoints;
     private final MeterRegistry metrics;
     private final boolean replayOnStart;
 
-    public ChangeEventConsumer(EnvelopeMapper mapper, IdempotentApplier applier, MeterRegistry metrics,
-            DataMeshProperties props) {
+    public ChangeEventConsumer(EnvelopeMapper mapper, IdempotentApplier applier, DatasetManager datasets,
+            CheckpointTracker checkpoints, MeterRegistry metrics, DataMeshProperties props) {
         this.mapper = mapper;
         this.applier = applier;
+        this.datasets = datasets;
+        this.checkpoints = checkpoints;
         this.metrics = metrics;
         this.replayOnStart = props.cdc().replayOnStart();
     }
@@ -57,8 +65,16 @@ public class ChangeEventConsumer extends AbstractConsumerSeekAware {
             return;
         }
         ChangeEvent e = event.get();
+
+        // Register or evolve the dataset BEFORE writing, so its table exists. The schema comes from the
+        // envelope (not the row), so even a delete as the first event of a table creates it correctly.
+        // Unchanged schemas are a map lookup; only a changed schema reaches the catalog.
+        DatasetRef dataset = DatasetRef.of(sourceId, e.table());
+        datasets.observe(dataset, AvroSchemas.afterColumns(((GenericRecord) record.value()).getSchema()));
+
         WriteOutcome outcome = applier.apply(e);
         count(sourceId, outcome.name().toLowerCase(Locale.ROOT));
+        checkpoints.record(dataset.datasetId(), e.snapshot(), outcome, e.position());
 
         if (!e.snapshot() && e.tsMs() > 0) {
             // Time between Debezium emitting the event and us applying it: a cheap end-to-end lag signal.
@@ -68,8 +84,9 @@ public class ChangeEventConsumer extends AbstractConsumerSeekAware {
     }
 
     /**
-     * The demo store is volatile, so on every (re)assignment rewind to the start of each partition and
-     * rebuild. Safe because applying is idempotent. A durable store (Milestone 2) removes this.
+     * Opt-in rebuild: when {@code datamesh.cdc.replay-on-start} is true, rewind every assigned partition
+     * to the beginning so the sink is rebuilt from the compacted topics. Safe because applying is
+     * idempotent. Off by default: the PostgreSQL sink resumes from committed offsets.
      */
     @Override
     public void onPartitionsAssigned(Map<TopicPartition, Long> assignments, ConsumerSeekCallback callback) {
